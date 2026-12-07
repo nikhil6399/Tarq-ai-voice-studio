@@ -35,7 +35,6 @@ class NeuralVoiceEngine(
     private val modelName = "vits-piper-hi_IN-priyamvada-medium"
     private val modelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2"
     private val modelRoot = File(appContext.filesDir, "tara-voice-models")
-    private val modelDir = File(modelRoot, modelName)
     private val audioFile = File(appContext.filesDir, "tara-generated.wav")
 
     fun isReady(): Boolean = ready
@@ -43,7 +42,7 @@ class NeuralVoiceEngine(
     fun downloadAndPrepare() {
         worker.execute {
             try {
-                if (!hasModelFiles()) {
+                if (locateModelDir() == null) {
                     postStatus("Hindi voice model download ho raha hai (लगभग 21 MB)…")
                     if (!modelRoot.exists() && !modelRoot.mkdirs()) {
                         throw IllegalStateException("Model folder नहीं बन पाया")
@@ -54,15 +53,15 @@ class NeuralVoiceEngine(
                     extractSafely(archive, modelRoot)
                     archive.delete()
                 }
-                val onnx = modelDir.walkTopDown().firstOrNull {
+                val installedModelDir = locateModelDir()
+                    ?: throw IllegalStateException("Extracted Hindi model folder नहीं मिली")
+                val onnx = installedModelDir.listFiles()?.firstOrNull {
                     it.isFile && it.extension.equals("onnx", true)
                 } ?: throw IllegalStateException("Model ONNX file नहीं मिली")
-                val tokens = File(modelDir, "tokens.txt")
-                if (!tokens.isFile) throw IllegalStateException("Model tokens.txt नहीं मिली")
 
                 piperPhonemizeInitialize(appContext)
                 val config = getOfflineTtsConfig(
-                    modelDir = modelDir.absolutePath,
+                    modelDir = installedModelDir.absolutePath,
                     modelName = onnx.name,
                     numThreads = 2
                 )
@@ -107,10 +106,12 @@ class NeuralVoiceEngine(
         }
     }
 
-    private fun hasModelFiles(): Boolean =
-        modelDir.exists() &&
-            modelDir.walkTopDown().any { it.isFile && it.extension.equals("onnx", true) } &&
-            File(modelDir, "tokens.txt").isFile
+    private fun locateModelDir(): File? =
+        modelRoot.walkTopDown().firstOrNull { directory ->
+            directory.isDirectory &&
+                File(directory, "tokens.txt").isFile &&
+                directory.listFiles()?.any { it.isFile && it.extension.equals("onnx", true) } == true
+        }
 
     private fun download(address: String, destination: File) {
         val connection = (URL(address).openConnection() as HttpURLConnection).apply {
